@@ -1,0 +1,157 @@
+@using AgenticUiDemo.Contracts
+@using AgenticUiDemo.Web.State
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject ISupportRequestsClient Client
+@inject SupportRequestsStore Store
+@inject ToastService Toasts
+
+<dialog @ref="_dialog" class="request-dialog create-dialog" aria-labelledby="create-dialog-title" data-testid="create-request-dialog">
+    <div class="dialog-header">
+        <h2 id="create-dialog-title">Create support request</h2>
+    </div>
+
+    <SupportRequestFields State="_state" ShowAllErrors="_submitAttempted" ServerIssues="_serverIssues" OnStateChanged="HandleStateChanged" />
+
+    <div class="dialog-status" role="status" aria-live="polite">
+        @if (_message is not null)
+        {
+            <p class="field-error" data-testid="create-error">@_message</p>
+        }
+    </div>
+
+    <div class="dialog-actions">
+        <button type="button" class="btn btn-secondary" data-testid="cancel-create" @onclick="CloseAsync">Cancel</button>
+        <button type="button" class="btn btn-primary" data-testid="submit-create" disabled="@_busy" aria-busy="@_busy.ToString().ToLowerInvariant()" @onclick="CreateAsync">
+            @(_busy ? "Creating…" : "Submit")
+        </button>
+    </div>
+</dialog>
+
+@code {
+    private ElementReference _dialog;
+    private DotNetObjectReference<CreateRequestDialog>? _self;
+    private readonly SupportRequestState _state = new();
+    private IReadOnlyList<SupportValidationIssue> _serverIssues = [];
+    private string? _message;
+    private bool _submitAttempted;
+    private bool _busy;
+    private bool _closed;
+
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        _self = DotNetObjectReference.Create(this);
+        try
+        {
+            await JS.InvokeVoidAsync("supportFlow.showDialog", _dialog, _self);
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException or JSDisconnectedException)
+        {
+            // Without script the dialog stays closed; the parent can still dismiss it.
+        }
+    }
+
+    private Task HandleStateChanged(SupportRequestState state)
+    {
+        _message = null;
+        return Task.CompletedTask;
+    }
+
+    private async Task CreateAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _submitAttempted = true;
+        _serverIssues = [];
+        _message = null;
+
+        var draft = SupportRequestValidator.ToDraft(_state);
+        var validation = SupportRequestValidator.Validate(draft);
+        if (!validation.IsReadyForSubmission)
+        {
+            await FocusFieldAsync(validation.Issues[0].Field);
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var result = await Client.CreateAsync(draft);
+            if (result.Success)
+            {
+                var id = result.Created!.TicketId;
+                Store.MarkCreated(id);
+                await Store.RefreshAsync();
+                Toasts.Show(NotificationVariant.Success, $"✓ {id} created successfully");
+                await CloseAsync();
+                return;
+            }
+
+            _serverIssues = result.Issues;
+            _message = result.Message;
+            if (result.Issues.Count > 0)
+            {
+                await FocusFieldAsync(result.Issues[0].Field);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task FocusFieldAsync(string field)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("supportFlow.focusField", SupportFormOptions.FieldId(field));
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException or JSDisconnectedException)
+        {
+            // Focus is a progressive enhancement; the inline errors already describe the problem.
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("supportFlow.closeDialog", _dialog);
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException or JSDisconnectedException)
+        {
+        }
+
+        await NativeClosed();
+    }
+
+    // Raised by the native close event (Escape key or close()).
+    [JSInvokable]
+    public async Task NativeClosed()
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        _closed = true;
+        await OnClose.InvokeAsync();
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        _self?.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}

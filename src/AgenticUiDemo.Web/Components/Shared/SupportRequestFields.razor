@@ -1,0 +1,208 @@
+@using AgenticUiDemo.Contracts
+
+<CascadingValue Value="_editContext">
+    <div class="form-grid" data-testid="request-fields">
+        <FormField Wide="true">
+            <label for="field-title">Title <span class="req" aria-hidden="true">*</span></label>
+            <InputText id="field-title" @bind-Value="State.Title" aria-required="true" autocomplete="off" aria-describedby="@Described("title")" />
+            @Errors("title")
+        </FormField>
+
+        <FormField Wide="true">
+            <label for="field-description">Description <span class="req" aria-hidden="true">*</span></label>
+            <InputTextArea id="field-description" @bind-Value="State.Description" rows="4" aria-required="true" aria-describedby="@Described("description")" />
+            @Errors("description")
+        </FormField>
+
+        <FormField>
+            <label for="field-service">Service <span class="req" aria-hidden="true">*</span></label>
+            <InputSelect id="field-service" @bind-Value="State.AffectedService" aria-required="true" aria-describedby="@Described("affectedService")">
+                <option value="">Select a service</option>
+                @foreach (var option in Enum.GetValues<SupportService>())
+                {
+                    <option value="@option">@SupportFormOptions.Label(option)</option>
+                }
+            </InputSelect>
+            @Errors("affectedService")
+        </FormField>
+
+        <FormField>
+            <label for="field-category">Category <span class="req" aria-hidden="true">*</span></label>
+            <InputSelect id="field-category" @bind-Value="State.Category" aria-required="true" aria-describedby="@Described("category")">
+                <option value="">Select a category</option>
+                @foreach (var option in Enum.GetValues<SupportCategory>())
+                {
+                    <option value="@option">@SupportFormOptions.Label(option)</option>
+                }
+            </InputSelect>
+            @Errors("category")
+        </FormField>
+
+        <FormField>
+            <label for="field-severity">Priority <span class="req" aria-hidden="true">*</span></label>
+            <InputSelect id="field-severity" @bind-Value="State.Severity" aria-required="true" aria-describedby="@Described("severity")">
+                <option value="">Select a priority</option>
+                @foreach (var option in Enum.GetValues<SupportSeverity>())
+                {
+                    <option value="@option">@SupportFormOptions.Label(option)</option>
+                }
+            </InputSelect>
+            @Errors("severity")
+        </FormField>
+
+        <FormField>
+            <label for="field-scope">Who is affected <span class="req" aria-hidden="true">*</span></label>
+            <InputSelect id="field-scope" @bind-Value="State.AffectedScope" aria-required="true" aria-describedby="@Described("affectedScope")">
+                <option value="">Select a scope</option>
+                @foreach (var option in Enum.GetValues<AffectedScope>())
+                {
+                    <option value="@option">@SupportFormOptions.Label(option)</option>
+                }
+            </InputSelect>
+            @Errors("affectedScope")
+        </FormField>
+
+        <FormField>
+            <label for="field-location">Location</label>
+            <InputText id="field-location" @bind-Value="State.Location" autocomplete="off" aria-describedby="@Described("location")" />
+            @Errors("location")
+        </FormField>
+@* 
+        @if (State.Severity == SupportSeverity.Critical)
+        {
+            <FormField Wide="true" data-testid="critical-justification">
+                <label for="field-justification">Critical justification @if (JustificationRequired) { <span class="req" aria-hidden="true">*</span> }</label>
+                <InputTextArea id="field-justification" @bind-Value="State.CriticalJustification" rows="3"
+                               aria-required="@(JustificationRequired ? "true" : "false")"
+                               aria-describedby="@Described("criticalJustification", "hint-justification")" />
+                <p id="hint-justification" class="hint">
+                    @(JustificationRequired
+                        ? "Required: this scope does not on its own justify Critical. Explain the impact or change the priority."
+                        : "Optional: organisation-wide and customer-facing scopes already justify Critical.")
+                </p>
+                @Errors("criticalJustification")
+            </FormField>
+        } *@
+    </div>
+</CascadingValue>
+
+@code {
+    private EditContext _editContext = default!;
+    private readonly HashSet<string> _touched = new(StringComparer.Ordinal);
+    private IReadOnlyList<SupportValidationIssue> _issues = [];
+    private IReadOnlyList<SupportValidationIssue>? _boundServerIssues;
+    private readonly HashSet<string> _editedSinceServer = new(StringComparer.Ordinal);
+    private SupportRequestState? _boundState;
+    private ValidationMessageStore _messages = default!;
+
+    [Parameter, EditorRequired]
+    public SupportRequestState State { get; set; } = default!;
+
+    /// <summary>Show every validation error, not only those of fields the user has touched.</summary>
+    [Parameter]
+    public bool ShowAllErrors { get; set; }
+
+    /// <summary>Issues reported by the server (for example a 400); shown inline until the user edits that field.</summary>
+    [Parameter]
+    public IReadOnlyList<SupportValidationIssue> ServerIssues { get; set; } = [];
+
+    [Parameter]
+    public EventCallback<SupportRequestState> OnStateChanged { get; set; }
+
+    private bool JustificationRequired =>
+        State.Severity == SupportSeverity.Critical
+        && State.AffectedScope is not (AffectedScope.OrganisationWide or AffectedScope.CustomerFacing);
+
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(_boundState, State))
+        {
+            if (_editContext is not null)
+            {
+                _editContext.OnFieldChanged -= HandleFieldChanged;
+            }
+
+            _boundState = State;
+            _editContext = new EditContext(State);
+            _editContext.OnFieldChanged += HandleFieldChanged;
+            _messages = new ValidationMessageStore(_editContext);
+        }
+
+        if (!ReferenceEquals(_boundServerIssues, ServerIssues))
+        {
+            _boundServerIssues = ServerIssues;
+            _editedSinceServer.Clear();
+        }
+
+        Revalidate();
+    }
+
+    private async void HandleFieldChanged(object? sender, FieldChangedEventArgs e)
+    {
+        var field = char.ToLowerInvariant(e.FieldIdentifier.FieldName[0]) + e.FieldIdentifier.FieldName[1..];
+        _touched.Add(field);
+        _editedSinceServer.Add(field);
+        if (SupportFieldNames.IsAllowed(field))
+        {
+            SupportStateMerger.RecordUserEdit(State, field);
+        }
+
+        Revalidate();
+        await InvokeAsync(async () =>
+        {
+            await OnStateChanged.InvokeAsync(State);
+            StateHasChanged();
+        });
+    }
+
+    private IEnumerable<SupportValidationIssue> VisibleIssues() =>
+        _issues.Where(i => ShowAllErrors || _touched.Contains(i.Field))
+            .Concat(ServerIssues.Where(i => !_editedSinceServer.Contains(i.Field)));
+
+    private IEnumerable<SupportValidationIssue> IssuesFor(string field) => VisibleIssues().Where(i => i.Field == field);
+
+    // Publishes visible issues to the EditContext so input components set aria-invalid themselves.
+    private void Revalidate()
+    {
+        _issues = SupportRequestValidator.Validate(State).Issues;
+        _messages.Clear();
+        foreach (var issue in VisibleIssues())
+        {
+            _messages.Add(new FieldIdentifier(State, char.ToUpperInvariant(issue.Field[0]) + issue.Field[1..]), issue.Message);
+        }
+
+        _editContext.NotifyValidationStateChanged();
+    }
+
+    private string? Described(string field, string? hintId = null)
+    {
+        var ids = new List<string>();
+        if (hintId is not null)
+        {
+            ids.Add(hintId);
+        }
+
+        if (IssuesFor(field).Any())
+        {
+            ids.Add($"error-{field}");
+        }
+
+        return ids.Count == 0 ? null : string.Join(' ', ids);
+    }
+
+    private RenderFragment Errors(string field) => builder =>
+    {
+        var messages = IssuesFor(field).Select(i => i.Message).Distinct().ToList();
+        if (messages.Count == 0)
+        {
+            return;
+        }
+
+        builder.OpenElement(0, "div");
+        builder.AddAttribute(1, "id", $"error-{field}");
+        builder.AddAttribute(2, "class", "field-error");
+        builder.AddAttribute(3, "role", "alert");
+        builder.AddContent(4, string.Join(" ", messages));
+        builder.CloseElement();
+    };
+}

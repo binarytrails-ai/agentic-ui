@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+# azd deploys the three SupportFlow services as Azure Container Apps (see infra/ and README "Deploy to Azure").
+# Each Dockerfile builds with the repository root as context so shared build props, Contracts and ServiceDefaults are available.
+name: supportflow
+
+services:
+  support-desk:
+    project: src/AgenticUiDemo.SupportDeskService
+    language: dotnet
+    host: containerapp
+    docker:
+      path: ./Dockerfile
+      context: ../..
+
+  agent-server:
+    project: src/AgenticUiDemo.AgentServer
+    language: dotnet
+    host: containerapp
+    docker:
+      path: ./Dockerfile
+      context: ../..
+
+  web:
+    project: src/AgenticUiDemo.Web
+    language: dotnet
+    host: containerapp
+    docker:
+      path: ./Dockerfile
+      context: ../..
+
+infra:
+  provider: bicep
+  path: infra
+  module: main

@@ -1,0 +1,132 @@
+@page "/support"
+@rendermode InteractiveServer
+@using AgenticUiDemo.Contracts
+@using AgenticUiDemo.Web.State
+@using AgenticUiDemo.Web.Components.Agent
+@using Microsoft.AspNetCore.Components.AI
+@implements IDisposable
+@inject SupportAgentFactory AgentFactory
+@inject SupportRequestsStore RequestsStore
+@page "/"
+
+<PageTitle>AI-assisted service desk</PageTitle>
+
+<a class="skip-link" href="#main-content">Skip to My requests</a>
+<div class="app-shell">
+    <header class="page-header">
+        <div class="page-header-text">
+            <h1>AI-assisted Service desk</h1>
+        </div>
+    </header>
+
+    <div class="support-layout">
+        <main id="main-content" class="workspace" tabindex="-1">
+            <MyRequests OnCreateRequested="OpenCreateDialog" />
+        </main>
+        <aside class="panel assistant-panel" aria-labelledby="assistant-heading">
+            <SupportAgentPanel @key="_agent" Agent="_agent" Surface="_surface" State="_state" OnAnswered="HandleAnswered" OnWorkflowChanged="HandleWorkflowChanged" OnCreateAnother="CreateAnother" OnClearChat="ClearChat" />
+        </aside>
+    </div>
+</div>
+
+@if (_createOpen)
+{
+    <CreateRequestDialog OnClose="CloseCreateDialog" />
+}
+
+<ToastHost />
+
+@code {
+    private UIAgent<SupportRequestState> _agent = default!;
+    private IDisposable? _stateSubscription;
+    private SupportRequestState _state = new();
+    private readonly SupportToolSurface _surface = new();
+
+    private bool _createOpen;
+
+    private void OpenCreateDialog() => _createOpen = true;
+
+    private void CloseCreateDialog() => _createOpen = false;
+
+    protected override void OnInitialized()
+    {
+        _surface.Changed += HandleSurfaceChanged;
+        StartConversation();
+    }
+
+    // A new agent means a new AG-UI thread; the @key on the panel re-mounts the transcript with it.
+    private void StartConversation()
+    {
+        _agent = AgentFactory.Create(_state, _surface);
+        _stateSubscription = _agent.State.OnChanged(() => InvokeAsync(() =>
+        {
+            _state = _agent.State.Value;
+            StateHasChanged();
+        }));
+    }
+
+    /// <summary>Clears the transcript and the in-progress request draft. Submitted requests are kept.</summary>
+    private void ClearChat()
+    {
+        _stateSubscription?.Dispose();
+        var previous = _agent;
+        _state = new SupportRequestState();
+        _surface.DismissNotification();
+        StartConversation();
+        previous.Dispose();
+    }
+
+    private Task CreateAnother() => HandleStateChanged(new SupportRequestState());
+
+    private Task HandleStateChanged(SupportRequestState state)
+    {
+        // The agent shares this instance; republish so it sees the change.
+        _state = state;
+        _agent.State.Value = state;
+        return Task.CompletedTask;
+    }
+
+    private void HandleSurfaceChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        _surface.Changed -= HandleSurfaceChanged;
+        _stateSubscription?.Dispose();
+        _agent?.Dispose();
+    }
+
+    // The user's own answer is authoritative: it replaces a suggestion and becomes user-confirmed.
+    private async Task HandleAnswered((string Field, string? Value) answer)
+    {
+        if (answer.Value is not null)
+        {
+            var updated = SupportStateMerger.Clone(_state);
+            SupportStateMerger.ApplyAgentUpdates(updated, [new SupportFieldUpdate(answer.Field, answer.Value)], [answer.Field]);
+            SupportStateMerger.RecordUserEdit(updated, answer.Field);
+            await HandleStateChanged(updated);
+        }
+    }
+
+    private async Task HandleWorkflowChanged((SupportRequestStatus Status, string? TicketId) change)
+    {
+        var updated = SupportStateMerger.Clone(_state);
+        updated.Status = change.Status;
+        if (change.Status == SupportRequestStatus.Submitted)
+        {
+            updated.TicketId = change.TicketId;
+            updated.SubmittedAt = DateTimeOffset.UtcNow;
+            _surface.Notify(new SupportNotification(NotificationVariant.Success, $"✓ {change.TicketId} created successfully"));
+            if (!string.IsNullOrWhiteSpace(change.TicketId))
+            {
+                RequestsStore.MarkCreated(change.TicketId);
+                await RequestsStore.RefreshAsync();
+            }
+        }
+        else if (change.Status == SupportRequestStatus.Failed)
+        {
+            _surface.Notify(new SupportNotification(NotificationVariant.Error, "The request could not be submitted. No ticket was created. You can try again."));
+        }
+
+        await HandleStateChanged(updated);
+    }
+}

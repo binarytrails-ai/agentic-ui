@@ -1,0 +1,29 @@
+@using AgenticUiDemo.Contracts
+@using AgenticUiDemo.Web.State
+
+<section class="card summary-card" aria-labelledby="summary-heading" data-testid="support-summary">
+    <h3 id="summary-heading">Request summary</h3>
+    <dl>
+        @foreach (var (label, value) in Rows())
+        {
+            <dt>@label</dt>
+            <dd>@(string.IsNullOrWhiteSpace(value) ? "Not provided" : value)</dd>
+        }
+    </dl>
+    <p class="hint">These are the values that will be submitted after you approve.</p>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public SupportRequestState State { get; set; } = default!;
+
+    private IEnumerable<(string Label, string? Value)> Rows() =>
+    [
+        ("Title", State.Title),
+        ("Affected service", State.AffectedService is { } s ? SupportFormOptions.Label(s) : null),
+        ("Category", State.Category is { } c ? SupportFormOptions.Label(c) : null),
+        ("Severity", State.Severity is { } v ? SupportFormOptions.Label(v) : null),
+        ("Affected scope", State.AffectedScope is { } a ? SupportFormOptions.Label(a) : null),
+        ("Location", State.Location),
+        ("Description", State.Description),
+    ];
+}

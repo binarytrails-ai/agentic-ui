@@ -1,0 +1,50 @@
+@using AgenticUiDemo.Web.State
+@implements IDisposable
+@inject ToastService Toasts
+
+<div class="toast-host" aria-live="polite" aria-atomic="false" data-testid="toast-host">
+    @foreach (var toast in Toasts.Toasts)
+    {
+        <div @key="toast.Id" class="@($"toast toast-{toast.Variant.ToString().ToLowerInvariant()}")" data-testid="toast">@toast.Message</div>
+    }
+</div>
+
+@code {
+    private const int DismissMilliseconds = 4000;
+    private readonly HashSet<Guid> _scheduled = [];
+    private readonly CancellationTokenSource _cts = new();
+
+    protected override void OnInitialized() => Toasts.Changed += HandleChanged;
+
+    private void HandleChanged() => _ = InvokeAsync(() =>
+    {
+        foreach (var toast in Toasts.Toasts.Where(t => _scheduled.Add(t.Id)))
+        {
+            _ = DismissLaterAsync(toast.Id);
+        }
+
+        StateHasChanged();
+    });
+
+    private async Task DismissLaterAsync(Guid id)
+    {
+        try
+        {
+            await Task.Delay(DismissMilliseconds, _cts.Token);
+        }
+        catch (TaskCanceledException)
+        {
+            return;
+        }
+
+        _scheduled.Remove(id);
+        await InvokeAsync(() => Toasts.Dismiss(id));
+    }
+
+    public void Dispose()
+    {
+        Toasts.Changed -= HandleChanged;
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}

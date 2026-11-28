@@ -1,0 +1,66 @@
+@using AgenticUiDemo.Web.State
+@using Microsoft.AspNetCore.Components.AI
+@implements IDisposable
+
+@if (Block.ToolName == SupportFrontendTools.RequestInfoTool && _request is not null)
+{
+    <MissingInformationBlock Request="_request" OnContinue="ContinueAsync" Closed="Block.IsComplete || Block.Result is not null" />
+}
+
+@code {
+    private ContentBlockChangedSubscription? _subscription;
+    private UIActionBlock? _bound;
+    private MissingInformationPrompt? _request;
+
+    /// <summary>The paused UI action for request_missing_information; the run continues when it is invoked.</summary>
+    [Parameter, EditorRequired] public UIActionBlock Block { get; set; } = default!;
+
+    /// <summary>Carries the answers to the UI action function.</summary>
+    [Parameter, EditorRequired] public SupportToolSurface Surface { get; set; } = default!;
+
+    /// <summary>Raised with the answers before they are returned to the agent, so the page records them as user-confirmed.</summary>
+    [Parameter] public EventCallback<MissingInformationAnswers> OnAnswered { get; set; }
+
+    [CascadingParameter] public DraftApprovalTracker? Tracker { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(_bound, Block))
+        {
+            return;
+        }
+
+        _subscription?.Dispose();
+        _bound = Block;
+        _subscription = Block.OnChanged(() => _ = InvokeAsync(StateHasChanged));
+        _request = Block.ToolName == SupportFrontendTools.RequestInfoTool
+            ? MissingInformationPrompt.TryFromArguments(Block.Call.Arguments)
+            : null;
+
+        if (Block.IsComplete || Block.Result is not null)
+        {
+            return;
+        }
+
+        if (_request is null)
+        {
+            // Nothing valid to show: run the action at once so the agent gets the validation error and the run continues.
+            Surface.ProvideAnswers(null);
+            _ = Block.InvokeAsync();
+        }
+        else
+        {
+            Tracker?.SetPendingQuestion(Block);
+        }
+    }
+
+    // The answers go back as the tool result; no chat message is sent.
+    private async Task ContinueAsync(MissingInformationAnswers answers)
+    {
+        await OnAnswered.InvokeAsync(answers);
+        Surface.ProvideAnswers(answers);
+        await Block.InvokeAsync();
+    }
+
+    public void Dispose() => _subscription?.Dispose();
+}

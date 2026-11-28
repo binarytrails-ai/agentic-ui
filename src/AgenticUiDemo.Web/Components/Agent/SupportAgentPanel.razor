@@ -1,0 +1,268 @@
+@using AgenticUiDemo.Contracts
+@using AgenticUiDemo.Web.State
+@using Microsoft.AspNetCore.Components.AI
+@implements IDisposable
+@inject ToastService Toasts
+@inject SupportRequestsStore Requests
+
+<div class="assistant">
+    <header class="agent-header">
+        <div class="agent-header-row">
+            <h2 id="assistant-heading" class="agent-label">SERVICE DESK AI</h2>
+            <div class="agent-header-actions">
+                <p class="agent-status" data-testid="agent-status" data-state="@StatusState" aria-live="polite"><span class="status-dot" aria-hidden="true"></span>@StatusText</p>
+                <button type="button" class="agent-clear" data-testid="clear-chat" disabled="@(!CanClear)" @onclick="ClearAsync">Clear chat</button>
+            </div>
+        </div>
+    </header>
+
+    <CascadingValue Value="_tracker" IsFixed="true">
+        <ChatPage Agent="Agent" Placeholder="@Placeholder" AdditionalAttributes="TranscriptAttributes">
+            <WelcomeContent>
+                <section class="agent-welcome" data-testid="assistant-welcome" aria-labelledby="agent-welcome-title">
+                    <h3 id="agent-welcome-title">@(Requests.SelectedTicketId is null ? "How can I help?" : "Ask about " + Requests.SelectedTicketId)</h3>
+                    <p class="assistant-welcome">@InitialMessage</p>
+                    <p class="agent-examples-label">Try asking</p>
+                    <div class="agent-suggestions" data-testid="sample-prompts">
+                        @foreach (var prompt in (Requests.SelectedTicketId is null ? SamplePrompts : RequestPrompts))
+                        {
+                            <button type="button" class="prompt-suggestion" @onclick="() => SendSampleAsync(prompt)"><svg class="prompt-suggestion-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z" /></svg><span class="prompt-suggestion-text">@prompt</span><svg class="prompt-suggestion-arrow" aria-hidden="true" focusable="false" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4" /></svg></button>
+                        }
+                    </div>
+                </section>
+            </WelcomeContent>
+            <InputLeadingActions>
+                <AgentContextCapture OnCaptured="Captured" />
+            </InputLeadingActions>
+            <MessageListContent>
+                <BlockRenderer TBlock="RichContentBlock" Context="message">
+                    <ChatTranscriptMessage Block="message" />
+                </BlockRenderer>
+                <BlockRenderer TBlock="ActivityContentBlock" Context="block">
+                    @if (AgentActivity.TryParse(block.Content) is { } activity)
+                    {
+                        <AgentActivityCard Activity="activity" />
+                    }
+                </BlockRenderer>
+                <BlockRenderer TBlock="UIActionBlock" Context="action">
+                    <ToolCallRenderer Block="action" Surface="Surface" OnAnswered="RecordAnswersAsync" />
+                </BlockRenderer>
+                <BlockRenderer TBlock="FunctionApprovalBlock" Context="approval">
+                    <RequestDraftCard Block="approval" Fallback="State" OnWorkflowChanged="OnWorkflowChanged" OnEdited="OnAnswered" OnViewRequest="ShowDetails" />
+                </BlockRenderer>
+            </MessageListContent>
+        </ChatPage>
+    </CascadingValue>
+
+    @*  @if (ShowNextSteps)
+    {
+        <section class="agent-next" data-testid="next-steps" aria-labelledby="agent-next-title">
+            <h3 id="agent-next-title">What would you like to do next?</h3>
+            <div class="agent-suggestions">
+                <button type="button" class="chip" data-testid="view-request" @onclick="() => ShowDetails(State.TicketId)">View the request</button>
+                <button type="button" class="chip" data-testid="create-another" @onclick="OnCreateAnother">Create another request</button>
+            </div>
+        </section>
+    } *@
+</div>
+
+@code {
+    public const string InitialMessage = "Describe your issue, and I’ll help you create the right support request.";
+
+    public const string Placeholder = "Describe the issue...";
+
+    public static readonly string[] SamplePrompts =
+    [        "My laptop keeps disconnecting from Wi-Fi",
+        "Outlook isn't receiving new emails",
+    ];
+
+    public static readonly string[] RequestPrompts =
+    [
+        "Summarise this request",
+        "Add more information",
+        "What's the current status?",
+    ];
+
+    [Parameter, EditorRequired] public UIAgent<SupportRequestState> Agent { get; set; } = default!;
+
+    [Parameter, EditorRequired] public SupportToolSurface Surface { get; set; } = default!;
+
+    [Parameter, EditorRequired] public SupportRequestState State { get; set; } = default!;
+
+    [Parameter] public EventCallback<(string Field, string? Value)> OnAnswered { get; set; }
+
+    /// <summary>Raised as the approval workflow moves between statuses; <c>TicketId</c> is set on success.</summary>
+    [Parameter] public EventCallback<(SupportRequestStatus Status, string? TicketId)> OnWorkflowChanged { get; set; }
+
+    /// <summary>The user chose "Create another request"; the page resets the request state and keeps the transcript.</summary>
+    [Parameter] public EventCallback OnCreateAnother { get; set; }
+
+    private static readonly Dictionary<string, object> TranscriptAttributes = new()
+    {
+        ["data-testid"] = "chat-transcript",
+        ["role"] = "log",
+        ["aria-live"] = "polite",
+        ["aria-label"] = "Conversation with the assistant",
+    };
+
+    /// <summary>The user chose "Clear chat"; the page starts a new conversation and resets the request draft.</summary>
+    [Parameter] public EventCallback OnClearChat { get; set; }
+
+    private readonly DraftApprovalTracker _tracker = new();
+    private AgentContext? _context;
+    private TaskCompletionSource? _idleSignal;
+    private ConversationStatus _conversationStatus = ConversationStatus.Idle;
+    private SupportToolSurface? _subscribed;
+
+    private void ShowDetails(string? ticketId) => Requests.Select(ticketId);
+
+    // The framework rejects SendMessageAsync while a run awaits input (and disables the input box),
+    // so a pending request-draft approval is rejected (or an open question card is skipped) first and the message
+    // is sent once the run settles.
+    private async Task SendAsync(string text)
+    {
+        if (_context is null)
+        {
+            return;
+        }
+
+        if (_tracker.HasPending)
+        {
+            var idle = _idleSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _tracker.SupersedePending();
+            await idle.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        else if (_tracker.HasPendingQuestion && _tracker.PendingQuestion is { } question)
+        {
+            var idle = _idleSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Surface.ProvideAnswers(null);
+            await question.InvokeAsync();
+            await idle.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+
+        await _context.SendMessageAsync(text);
+    }
+
+    private bool CanClear => _context is { Turns.Count: > 0 };
+
+    // An in-flight run is cancelled first so nothing streams into the discarded conversation.
+    private async Task ClearAsync()
+    {
+        if (_context is { Status: ConversationStatus.Streaming })
+        {
+            await _context.CancelAsync();
+        }
+
+        await OnClearChat.InvokeAsync();
+    }
+
+    private bool ShowNextSteps => State.Status == SupportRequestStatus.Submitted && !string.IsNullOrWhiteSpace(State.TicketId);
+
+    // Derived from frontend state only, never from model text.
+    private string StatusState =>
+        State.Status == SupportRequestStatus.Submitting || _conversationStatus == ConversationStatus.Streaming ? "working"
+        : State.Status == SupportRequestStatus.AwaitingApproval || _tracker.HasPending ? "approval"
+        : _tracker.HasOpenQuestions ? "input"
+        : _conversationStatus == ConversationStatus.AwaitingInput ? "approval"
+        : "ready";
+
+    private string StatusText => StatusState switch
+    {
+        "working" => "Working",
+        "approval" => "Ready for approval",
+        "input" => "Your input needed",
+        _ => "Ready",
+    };
+
+    /// <summary>The Submit button uses the same intent as typing "Submit it." in the chat, so approval always goes through the agent.</summary>
+    public const string SubmitIntent = "Submit it.";
+
+    public async Task<bool> SubmitAsync()
+    {
+        if (_context is null)
+        {
+            return false;
+        }
+
+        await SendAsync(SubmitIntent);
+        return true;
+    }
+
+    private async Task SendSampleAsync(string prompt) => await SendAsync(prompt);
+
+    // Each answer becomes a user-confirmed value; the card then returns them to the agent as the tool result.
+    private async Task RecordAnswersAsync(MissingInformationAnswers answers)
+    {
+        foreach (var answer in answers.Answers)
+        {
+            await OnAnswered.InvokeAsync((answer.Field, answer.Value));
+        }
+    }
+
+    protected override void OnInitialized()
+    {
+        Requests.Changed += HandleStoreChanged;
+        _tracker.Changed += HandleStoreChanged;
+    }
+
+    private void HandleStoreChanged() => _ = InvokeAsync(StateHasChanged);
+
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(_subscribed, Surface))
+        {
+            if (_subscribed is not null)
+            {
+                _subscribed.Changed -= HandleSurfaceChanged;
+                _subscribed.ToolResultReceived -= _tracker.ReportResult;
+            }
+
+            _subscribed = Surface;
+            Surface.Changed += HandleSurfaceChanged;
+            Surface.ToolResultReceived += _tracker.ReportResult;
+        }
+    }
+
+    // Notifications (show_notification and workflow results) are shown as toasts, not cards.
+    private void HandleSurfaceChanged()
+    {
+        if (Surface.Notification is { } notification)
+        {
+            Toasts.Show(notification.Variant, notification.Message);
+            Surface.DismissNotification();
+        }
+    }
+
+    private void Captured(AgentContext context)
+    {
+        if (ReferenceEquals(_context, context))
+        {
+            return;
+        }
+
+        _context = context;
+        _conversationStatus = context.Status;
+        context.RegisterOnStatusChanged(status => _ = InvokeAsync(() =>
+        {
+            _conversationStatus = status;
+            if (status is ConversationStatus.Idle or ConversationStatus.Error)
+            {
+                _tracker.RunSettled();
+                _idleSignal?.TrySetResult();
+            }
+
+            StateHasChanged();
+        }));
+    }
+
+    public void Dispose()
+    {
+        Requests.Changed -= HandleStoreChanged;
+        _tracker.Changed -= HandleStoreChanged;
+        if (_subscribed is not null)
+        {
+            _subscribed.Changed -= HandleSurfaceChanged;
+            _subscribed.ToolResultReceived -= _tracker.ReportResult;
+        }
+    }
+}

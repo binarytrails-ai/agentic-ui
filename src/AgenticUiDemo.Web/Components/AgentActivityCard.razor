@@ -1,0 +1,33 @@
+@using AgenticUiDemo.Web.State
+
+<section class="card activity-card" aria-label="Assistant activity" data-testid="agent-activity">
+    <p class="activity-title">@Activity.Title</p>
+    <ol class="activity-steps" aria-live="polite" aria-atomic="false">
+        @foreach (var step in Activity.Steps)
+        {
+            <li class="@($"activity-step activity-step-{step.State.ToString().ToLowerInvariant()}")" aria-current="@(step.State == ActivityStepState.Active ? "step" : null)">
+                <span class="activity-marker" aria-hidden="true">@Marker(step.State)</span>
+                <span>@step.Label</span>
+                <span class="visually-hidden">(@StateText(step.State))</span>
+            </li>
+        }
+    </ol>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public AgentActivity Activity { get; set; } = default!;
+
+    private static string Marker(ActivityStepState state) => state switch
+    {
+        ActivityStepState.Done => "✓",
+        ActivityStepState.Active => "●",
+        _ => "○",
+    };
+
+    private static string StateText(ActivityStepState state) => state switch
+    {
+        ActivityStepState.Done => "done",
+        ActivityStepState.Active => "in progress",
+        _ => "pending",
+    };
+}

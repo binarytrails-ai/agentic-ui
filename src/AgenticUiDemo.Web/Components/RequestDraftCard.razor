@@ -1,0 +1,283 @@
+@using AgenticUiDemo.Contracts
+@using AgenticUiDemo.Web.State
+@using Microsoft.AspNetCore.Components.AI
+@implements IDisposable
+
+@if (Block.ToolName == SubmitToolName)
+{
+    <section class="@CardClass" aria-labelledby="@HeadingId" aria-busy="@(IsSubmitting ? "true" : "false")" data-testid="request-draft-card" data-state="@StateName">
+        @if (IsSubmitted)
+        {
+            <div class="submitted-head">
+                <p class="draft-label draft-label-success" data-testid="draft-submitted-heading" id="@HeadingId">✓ Request submitted</p>
+                <p class="submitted-ticket-id" data-testid="draft-ticket-id">@_ticketId</p>
+            </div>
+            <p class="submitted-title" data-testid="draft-title">@DisplayTitle</p>
+            <div class="submitted-foot">
+                <p class="submitted-note">Your request has been created and is ready for the support team.</p>
+                <button type="button" class="btn btn-secondary btn-sm" data-testid="view-request-button" @onclick="() => OnViewRequest.InvokeAsync(_ticketId)">View request</button>
+            </div>
+        }
+        else if (IsSuperseded)
+        {
+            <p class="draft-label" id="@HeadingId">REQUEST DRAFT</p>
+            <p class="ticket-title" data-testid="draft-title">@DisplayTitle</p>
+            <p class="hint" data-testid="draft-superseded">Replaced by an updated draft</p>
+        }
+        else if (_editing)
+        {
+            <p class="draft-label" id="@HeadingId">REQUEST DRAFT</p>
+            <SupportRequestFields State="_editState" ShowAllErrors="true" OnStateChanged="HandleEditChanged" />
+            <div class="approval-actions">
+                <button type="button" class="btn btn-secondary" data-testid="draft-cancel-edit" @onclick="CancelEdit">Cancel</button>
+                <button type="button" class="btn btn-primary" data-testid="draft-save-edit" disabled="@(!_editValid)" @onclick="SaveEditAsync">Save</button>
+            </div>
+        }
+        else
+        {
+            <p class="draft-label" id="@HeadingId">REQUEST DRAFT</p>
+            <h3 class="draft-title" data-testid="draft-title">@DisplayTitle</h3>
+            <dl class="draft-fields" data-testid="draft-fields">
+                @foreach (var row in Rows())
+                {
+                    <dt>@row.Label</dt>
+                    <dd class="@(row.Changed ? "field-changed" : null)" data-field="@row.Field" data-changed="@(row.Changed ? "true" : null)">@row.Value</dd>
+                }
+            </dl>
+            <p class="draft-description @(Changed("description") ? "field-changed" : null)" data-testid="draft-description">@(_draft.Description)</p>
+            @* @if (!string.IsNullOrWhiteSpace(_draft.CriticalJustification))
+            {
+                <p class="draft-justification @(Changed("criticalJustification") ? "field-changed" : null)" data-testid="draft-justification"><strong>Critical justification:</strong> @_draft.CriticalJustification</p>
+            } *@
+            <div class="draft-approval" data-testid="draft-approval">
+                @if (IsFailed)
+                {
+                    <p class="field-error" role="alert" data-testid="draft-failed">The request could not be submitted. No ticket was created and your draft is kept.</p>
+                }
+                @if (IsSubmitting)
+                {
+                    <p class="draft-busy" data-testid="draft-submitting"><span class="spinner" aria-hidden="true"></span> Submitting request…</p>
+                }
+                <div class="approval-actions">
+                    <button type="button" class="btn btn-secondary" data-testid="draft-edit" disabled="@(!CanAct)" @onclick="StartEdit">Edit</button>
+                    <button type="button" class="btn btn-primary" data-testid="approve-button" disabled="@(!CanAct)" @onclick="ApproveAsync">Approve &amp; submit</button>
+                </div>
+            </div>
+        }
+        <p class="visually-hidden" role="status" aria-live="polite" data-testid="draft-status">@StatusText</p>
+    </section>
+}
+
+@code {
+    public const string SubmitToolName = "submit_support_request";
+
+    private readonly string _uid = $"draft-{Guid.NewGuid():N}";
+    private ContentBlockChangedSubscription? _subscription;
+    private FunctionApprovalBlock? _bound;
+    private SupportRequestState _draft = new();
+    private IReadOnlyList<string> _changed = [];
+    private SupportRequestState _editState = new();
+    private bool _editing;
+    private bool _editValid = true;
+    private bool _reportedPending;
+    private bool _awaitingResult;
+    private bool _failed;
+    private string? _ticketId;
+
+    [Parameter, EditorRequired] public FunctionApprovalBlock Block { get; set; } = default!;
+
+    /// <summary>Shown only when the approval arguments cannot be read.</summary>
+    [Parameter] public SupportRequestState? Fallback { get; set; }
+
+    [CascadingParameter] public DraftApprovalTracker? Tracker { get; set; }
+
+    /// <summary>Reports the workflow status; <c>ticketId</c> is set when the submission completed.</summary>
+    [Parameter] public EventCallback<(SupportRequestStatus Status, string? TicketId)> OnWorkflowChanged { get; set; }
+
+    /// <summary>Raised for each field the user changed in the in-chat edit form; the page records it as user-confirmed.</summary>
+    [Parameter] public EventCallback<(string Field, string? Value)> OnEdited { get; set; }
+
+    [Parameter] public EventCallback<string?> OnViewRequest { get; set; }
+
+    private string HeadingId => $"{_uid}-heading";
+
+    private bool IsSubmitted => _ticketId is not null;
+
+    private bool IsFailed => _failed && Block.Status == ApprovalStatus.Approved;
+
+    private bool IsSubmitting => Block.Status == ApprovalStatus.Approved && !IsSubmitted && !_failed;
+
+    private bool IsSuperseded => Block.Status == ApprovalStatus.Rejected;
+
+    private bool CanAct => Block.Status == ApprovalStatus.Pending;
+
+    private string DisplayTitle => string.IsNullOrWhiteSpace(_draft.Title) ? "Untitled request" : _draft.Title!;
+
+    private string StateName => IsSubmitted ? "submitted" : IsFailed ? "failed" : IsSubmitting ? "submitting" : IsSuperseded ? "superseded" : _editing ? "editing" : "pending";
+
+    private string CardClass => $"card request-draft-card{(IsSuperseded ? " draft-superseded" : string.Empty)}";
+
+    private string StatusText => StateName switch
+    {
+        "submitted" => $"Request submitted. Ticket {_ticketId}.",
+        "failed" => "The request could not be submitted. No ticket was created.",
+        "submitting" => "Submitting request.",
+        "superseded" => "This draft was replaced by an updated draft.",
+        "editing" => "Editing the request draft.",
+        _ => "Request draft ready for your approval.",
+    };
+
+    private bool Changed(string field) => _changed.Contains(field);
+
+    private IEnumerable<(string Label, string Field, string Value, bool Changed)> Rows()
+    {
+        const string None = "Not provided";
+        var severity = _draft.Severity?.ToString();
+        var impact = severity is null
+            ? None
+            : SupportFormOptions.ConversationalOptionsFor(SupportFieldNames.Severity)?.FirstOrDefault(o => o.Value == severity)?.Label ?? severity;
+
+        yield return ("Category", SupportFieldNames.Category, _draft.Category is { } c ? SupportFormOptions.Label(c) : None, Changed(SupportFieldNames.Category));
+        yield return ("Service", SupportFieldNames.AffectedService, _draft.AffectedService is { } s ? SupportFormOptions.Label(s) : None, Changed(SupportFieldNames.AffectedService));
+        yield return ("Who is affected", SupportFieldNames.AffectedScope, _draft.AffectedScope is { } a ? SupportFormOptions.Label(a) : None, Changed(SupportFieldNames.AffectedScope));
+        yield return ("Impact", SupportFieldNames.Severity, impact, Changed(SupportFieldNames.Severity));
+        yield return ("Priority", SupportFieldNames.Severity, _draft.Severity is { } v ? SupportFormOptions.Label(v) : None, Changed(SupportFieldNames.Severity));
+        yield return ("Location", SupportFieldNames.Location, string.IsNullOrWhiteSpace(_draft.Location) ? None : _draft.Location!, Changed(SupportFieldNames.Location));
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ReferenceEquals(_bound, Block))
+        {
+            return;
+        }
+
+        _subscription?.Dispose();
+        _bound = Block;
+        _reportedPending = false;
+        _awaitingResult = false;
+        _failed = false;
+        _ticketId = null;
+        _editing = false;
+
+        if (Block.ToolName == SubmitToolName)
+        {
+            _draft = RequestDraft.TryRead(Block.Arguments) ?? Fallback ?? new SupportRequestState();
+            var previous = Tracker?.Register(Block.Id ?? _uid, _draft);
+            _changed = RequestDraft.ChangedFields(previous, _draft);
+            if (Block.Status == ApprovalStatus.Pending)
+            {
+                Tracker?.SetPending(Block);
+            }
+        }
+
+        _subscription = Block.OnChanged(() => _ = InvokeAsync(HandleChangedAsync));
+        await HandleChangedAsync();
+    }
+
+    private async Task HandleChangedAsync()
+    {
+        if (Block.ToolName != SubmitToolName)
+        {
+            return;
+        }
+
+        if (Block.Status == ApprovalStatus.Pending && !_reportedPending)
+        {
+            _reportedPending = true;
+            await OnWorkflowChanged.InvokeAsync((SupportRequestStatus.AwaitingApproval, null));
+        }
+        else if (Block.Status == ApprovalStatus.Rejected)
+        {
+            _editing = false;
+            await OnWorkflowChanged.InvokeAsync((SupportRequestStatus.Draft, null));
+        }
+        else if (Block.Status == ApprovalStatus.Approved && !_awaitingResult)
+        {
+            _awaitingResult = true;
+            await OnWorkflowChanged.InvokeAsync((SupportRequestStatus.Submitting, null));
+            _ = InvokeAsync(WaitForResultAsync);
+        }
+
+        StateHasChanged();
+    }
+
+    private async Task WaitForResultAsync()
+    {
+        var block = Block;
+        try
+        {
+            var result = Tracker is null
+                ? await block.GetResultAsync()
+                : await Tracker.WaitForResultAsync(block.Id ?? _uid);
+            _ticketId = SubmissionResult.TryGetTicketId(result);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _ticketId = null;
+        }
+
+        _failed = _ticketId is null;
+        await OnWorkflowChanged.InvokeAsync(_failed
+            ? (SupportRequestStatus.Failed, null)
+            : (SupportRequestStatus.Submitted, _ticketId));
+        StateHasChanged();
+    }
+
+    // Approval goes back through the agent (AG-UI); this card never calls MCP or any endpoint.
+    private async Task ApproveAsync()
+    {
+        if (!CanAct)
+        {
+            return;
+        }
+
+        Block.Approve();
+        await HandleChangedAsync();
+    }
+
+    private void StartEdit()
+    {
+        if (!CanAct)
+        {
+            return;
+        }
+
+        _editState = SupportStateMerger.Clone(_draft);
+        _editState.UserConfirmedFields.Clear();
+        _editState.AiSuggestedFields.Clear();
+        _editValid = !SupportRequestValidator.Validate(_editState).Issues.Any();
+        _editing = true;
+    }
+
+    private void CancelEdit() => _editing = false;
+
+    private void HandleEditChanged(SupportRequestState state) =>
+        _editValid = !SupportRequestValidator.Validate(state).Issues.Any();
+
+    private async Task SaveEditAsync()
+    {
+        if (!CanAct || !_editValid)
+        {
+            return;
+        }
+
+        var changed = RequestDraft.ChangedFields(_draft, _editState);
+        if (changed.Count == 0)
+        {
+            _editing = false;
+            return;
+        }
+
+        foreach (var field in changed)
+        {
+            await OnEdited.InvokeAsync((field, SupportStateMerger.GetValue(_editState, field)));
+        }
+
+        _editing = false;
+        Block.Reject(RequestDraft.EditedReason);
+        await HandleChangedAsync();
+    }
+
+    public void Dispose() => _subscription?.Dispose();
+}

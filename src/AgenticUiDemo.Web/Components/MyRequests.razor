@@ -1,0 +1,164 @@
+@using AgenticUiDemo.Contracts
+@using AgenticUiDemo.Web.State
+@using Microsoft.JSInterop
+@implements IDisposable
+@inject SupportRequestsStore Store
+@inject IJSRuntime JS
+
+@if (Store.SelectedTicketId is { } selectedId)
+{
+    <RequestDetailsPane @key="selectedId" TicketId="@selectedId" OnBack="BackToList" />
+}
+else
+{
+    <section class="panel my-requests" aria-labelledby="my-requests-heading">
+        <div class="section-header">
+            <div>
+                <h2 id="my-requests-heading">My requests</h2>
+                <p class="copy section-copy">Track and manage your support requests.</p>
+            </div>
+            <button type="button" class="btn btn-secondary" data-testid="create-request" @onclick="OnCreateRequested"><span aria-hidden="true">+</span> New request</button>
+        </div>
+
+        @if (Store.ErrorMessage is { } error)
+        {
+            <p class="field-error" role="alert" data-testid="requests-error">@error</p>
+        }
+
+        @if (!_loaded)
+        {
+            <p class="copy" aria-live="polite" data-testid="requests-loading">Loading your requests…</p>
+        }
+        else if (Store.Requests.Count == 0)
+        {
+            <div class="empty-state" data-testid="requests-empty">
+                <p class="empty-title">You're all caught up</p>
+                <p class="copy">You don't have any active support requests.</p>
+            </div>
+        }
+        else
+        {
+            <div class="table-scroll">
+                <table class="requests-table" data-testid="requests-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Request</th>
+                            <th scope="col">Status</th>
+                            <th scope="col">Priority</th>
+                            <th scope="col" class="col-updated">Updated</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var request in Store.Requests)
+                        {
+                            <tr @key="request.TicketId"
+                                class="request-row @(request.TicketId == _highlightedId ? "row-highlight" : "")"
+                                tabindex="0"
+                                data-ticket-id="@request.TicketId"
+                                aria-label="Open request @request.TicketId, @request.Title"
+                                @onclick="() => Open(request.TicketId)"
+                                @onkeydown="e => HandleKey(e, request.TicketId)">
+                                <td><span class="request-title">@request.Title</span><span class="request-id">@request.TicketId</span></td>
+                                <td><span class="status-pill status-@request.Status.ToString().ToLowerInvariant()">@request.Status</span></td>
+                                <td>@SupportFormOptions.Label(request.Severity)</td>
+                                <td class="col-updated">@RelativeTime.Format(request.CreatedAt, DateTimeOffset.UtcNow)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+
+@code {
+    private const int HighlightMilliseconds = 1800;
+
+    private bool _loaded;
+    private string? _highlightedId;
+    private string? _handledCreatedId;
+    private string? _returnFocusId;
+    private CancellationTokenSource? _highlightCts;
+
+    [Parameter] public EventCallback OnCreateRequested { get; set; }
+
+    protected override void OnInitialized()
+    {
+        _handledCreatedId = Store.LastCreatedId;
+        Store.Changed += HandleStoreChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await Store.RefreshAsync();
+            _loaded = true;
+            StateHasChanged();
+        }
+
+        if (_returnFocusId is { } id && Store.SelectedTicketId is null && _loaded)
+        {
+            _returnFocusId = null;
+            try
+            {
+                await JS.InvokeVoidAsync("supportFlow.focusRow", id);
+            }
+            catch (Exception ex) when (ex is JSException or InvalidOperationException or JSDisconnectedException)
+            {
+            }
+        }
+    }
+
+    private void HandleStoreChanged() => _ = InvokeAsync(() =>
+    {
+        // A refresh can arrive after MarkCreated, so wait until the new row exists before highlighting it.
+        if (Store.LastCreatedId is { } id && id != _handledCreatedId && Store.Requests.Any(r => r.TicketId == id))
+        {
+            _handledCreatedId = id;
+            _ = HighlightAsync(id);
+        }
+
+        StateHasChanged();
+    });
+
+    private async Task HighlightAsync(string id)
+    {
+        _highlightCts?.Cancel();
+        _highlightCts = new CancellationTokenSource();
+        _highlightedId = id;
+        try
+        {
+            await Task.Delay(HighlightMilliseconds, _highlightCts.Token);
+        }
+        catch (TaskCanceledException)
+        {
+            return;
+        }
+
+        _highlightedId = null;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private void Open(string ticketId) => Store.Select(ticketId);
+
+    private void BackToList()
+    {
+        _returnFocusId = Store.SelectedTicketId;
+        Store.Select(null);
+    }
+
+    private void HandleKey(KeyboardEventArgs e, string ticketId)
+    {
+        if (e.Key is "Enter" or " ")
+        {
+            Open(ticketId);
+        }
+    }
+
+    public void Dispose()
+    {
+        Store.Changed -= HandleStoreChanged;
+        _highlightCts?.Cancel();
+    }
+}

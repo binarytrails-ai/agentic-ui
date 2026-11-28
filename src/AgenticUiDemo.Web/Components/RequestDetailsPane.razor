@@ -1,0 +1,75 @@
+@using AgenticUiDemo.Contracts
+@using AgenticUiDemo.Web.State
+@using Microsoft.JSInterop
+@inject ISupportRequestsClient Client
+@inject IJSRuntime JS
+
+<section class="panel request-pane" aria-labelledby="request-pane-title" data-testid="request-details-pane">
+    <button type="button" class="link-button back-link" data-testid="back-to-requests" @onclick="OnBack">← Requests</button>
+    <h2 id="request-pane-title" tabindex="-1" data-testid="request-pane-title">@TicketId</h2>
+    <div aria-live="polite" aria-busy="@_loading.ToString().ToLowerInvariant()">
+        @if (_loading)
+        {
+            <p class="copy" data-testid="details-loading">Loading request details…</p>
+        }
+        else if (_error is not null)
+        {
+            <p class="field-error" role="alert" data-testid="details-error">@_error</p>
+        }
+        else if (_ticket is { } ticket)
+        {
+            <p class="ticket-title" data-testid="details-title">@ticket.Request.Title</p>
+            <p class="pane-badges">
+                <span class="status-pill status-@ticket.Status.ToString().ToLowerInvariant()">@ticket.Status</span>
+                <span class="status-pill">@SupportFormOptions.Label(ticket.Request.Severity) priority</span>
+            </p>
+            <h3 class="pane-heading">Request details</h3>
+            <dl class="ticket-details" data-testid="details-fields">
+                <dt>Application</dt>
+                <dd>@SupportFormOptions.Label(ticket.Request.AffectedService)</dd>
+                <dt>Category</dt>
+                <dd>@SupportFormOptions.Label(ticket.Request.Category)</dd>
+                <dt>Impact</dt>
+                <dd>@SupportFormOptions.Label(ticket.Request.AffectedScope)</dd>
+                <dt>Location</dt>
+                <dd>@ticket.Request.Location</dd>
+                <dt>Description</dt>
+                <dd class="pre-wrap">@ticket.Request.Description</dd>
+                <dt>Created</dt>
+                <dd>@ticket.CreatedAt.UtcDateTime.ToString("d MMMM yyyy, h:mm tt", System.Globalization.CultureInfo.InvariantCulture) UTC</dd>
+            </dl>
+        }
+    </div>
+</section>
+
+@code {
+    private SupportTicket? _ticket;
+    private string? _error;
+    private bool _loading = true;
+
+    [Parameter, EditorRequired] public string TicketId { get; set; } = default!;
+
+    [Parameter] public EventCallback OnBack { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("supportFlow.focusField", "request-pane-title");
+            }
+            catch (Exception ex) when (ex is JSException or InvalidOperationException or JSDisconnectedException)
+            {
+            }
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var lookup = await Client.GetAsync(TicketId);
+        _ticket = lookup.Found ? lookup.Ticket : null;
+        _error = _ticket is null ? lookup.Message : null;
+        _loading = false;
+    }
+}

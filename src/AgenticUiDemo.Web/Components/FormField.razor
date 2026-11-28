@@ -1,0 +1,13 @@
+<div class="@CssClass" @attributes="Attributes">
+    @ChildContent
+</div>
+
+@code {
+    [Parameter] public bool Wide { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    [Parameter(CaptureUnmatchedValues = true)] public Dictionary<string, object>? Attributes { get; set; }
+
+    private string CssClass => Wide ? "field field-wide" : "field";
+}

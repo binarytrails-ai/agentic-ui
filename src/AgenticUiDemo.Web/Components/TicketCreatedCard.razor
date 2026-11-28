@@ -1,0 +1,111 @@
+@using AgenticUiDemo.Contracts
+@using AgenticUiDemo.Web.State
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+@inject ISupportRequestsClient TicketLookup
+
+<section class="card ticket-created-card" aria-labelledby="ticket-created-heading" data-testid="ticket-created-card">
+    <h3 id="ticket-created-heading">Support request created</h3>
+    <p class="ticket-id" data-testid="ticket-id">@TicketId</p>
+    <p class="ticket-title" data-testid="ticket-title">@(string.IsNullOrWhiteSpace(Title) ? "Untitled request" : Title)</p>
+    <dl class="ticket-meta">
+        <dt>Severity</dt>
+        <dd data-testid="ticket-severity">@(Severity is { } s ? SupportFormOptions.Label(s) : "Not provided")</dd>
+        <dt>Status</dt>
+        <dd data-testid="ticket-status">@Status</dd>
+        <dt>Created</dt>
+        <dd data-testid="ticket-created">@(CreatedAt is { } at ? at.UtcDateTime.ToString("d MMMM yyyy, h:mm tt", System.Globalization.CultureInfo.InvariantCulture) + " UTC" : "Not available")</dd>
+    </dl>
+    <div class="ticket-actions">
+        <button type="button" class="btn btn-secondary" data-testid="copy-ticket-id" @onclick="CopyAsync">Copy ticket ID</button>
+        <button type="button" class="btn btn-secondary" data-testid="view-details" aria-expanded="@_detailsOpen.ToString().ToLowerInvariant()" disabled="@_loading" @onclick="ToggleDetailsAsync">View request details</button>
+        <button type="button" class="btn btn-primary" data-testid="start-new-request" @onclick="OnStartNew">Start new request</button>
+    </div>
+    <p class="ticket-status-message" role="status" aria-live="polite" data-testid="ticket-message">@_message</p>
+    @if (_detailsOpen && _lookup is { Found: true, Ticket: { } ticket })
+    {
+        <dl class="ticket-details" data-testid="ticket-details">
+            <dt>Ticket</dt>
+            <dd>@ticket.TicketId</dd>
+            <dt>Status</dt>
+            <dd>@ticket.Status</dd>
+            <dt>Title</dt>
+            <dd>@ticket.Request.Title</dd>
+            <dt>Affected service</dt>
+            <dd>@SupportFormOptions.Label(ticket.Request.AffectedService)</dd>
+            <dt>Category</dt>
+            <dd>@SupportFormOptions.Label(ticket.Request.Category)</dd>
+            <dt>Severity</dt>
+            <dd>@SupportFormOptions.Label(ticket.Request.Severity)</dd>
+            <dt>Affected scope</dt>
+            <dd>@SupportFormOptions.Label(ticket.Request.AffectedScope)</dd>
+            <dt>Location</dt>
+            <dd>@ticket.Request.Location</dd>
+            <dt>Description</dt>
+            <dd>@ticket.Request.Description</dd>
+            <dt>Created</dt>
+            <dd>@ticket.CreatedAt.UtcDateTime.ToString("d MMMM yyyy, h:mm tt", System.Globalization.CultureInfo.InvariantCulture) UTC</dd>
+        </dl>
+    }
+</section>
+
+@code {
+    private bool _detailsOpen;
+    private bool _loading;
+    private string? _message;
+    private SupportTicketLookup? _lookup;
+
+    [Parameter, EditorRequired] public string TicketId { get; set; } = default!;
+
+    [Parameter] public string? Title { get; set; }
+
+    [Parameter] public SupportSeverity? Severity { get; set; }
+
+    [Parameter] public SupportRequestStatus Status { get; set; } = SupportRequestStatus.Submitted;
+
+    [Parameter] public DateTimeOffset? CreatedAt { get; set; }
+
+    [Parameter] public EventCallback OnStartNew { get; set; }
+
+    // A fixed helper in support.js; nothing model-supplied is ever executed.
+    private async Task CopyAsync()
+    {
+        try
+        {
+            var copied = await JS.InvokeAsync<bool>("supportFlow.copyText", TicketId);
+            _message = copied ? "Ticket ID copied." : "Could not copy the ticket ID. Select it and copy manually.";
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException or JSDisconnectedException)
+        {
+            _message = "Could not copy the ticket ID. Select it and copy manually.";
+        }
+    }
+
+    private async Task ToggleDetailsAsync()
+    {
+        if (_detailsOpen)
+        {
+            _detailsOpen = false;
+            return;
+        }
+
+        _loading = true;
+        _message = "Loading request details.";
+        try
+        {
+            _lookup = await TicketLookup.GetAsync(TicketId);
+        }
+        finally
+        {
+            _loading = false;
+        }
+
+        _detailsOpen = _lookup.Found;
+        _message = _lookup.Found ? null : _lookup.Message;
+        if (_lookup.Found && _lookup.Ticket is { } ticket)
+        {
+            Status = ticket.Status;
+            CreatedAt = ticket.CreatedAt;
+        }
+    }
+}

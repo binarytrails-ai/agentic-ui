@@ -1,0 +1,12 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup>  <UserSecretsId>25bdcce0-9eb3-4dbe-b8cd-36ae7a568ea8</UserSecretsId>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol.AspNetCore" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgenticUiDemo.Contracts\AgenticUiDemo.Contracts.csproj" />
+    <ProjectReference Include="..\AgenticUiDemo.ServiceDefaults\AgenticUiDemo.ServiceDefaults.csproj" />
+  </ItemGroup>
+</Project>
+

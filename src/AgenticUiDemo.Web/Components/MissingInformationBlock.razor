@@ -1,0 +1,148 @@
+@using AgenticUiDemo.Web.State
+@implements IDisposable
+
+<section class="card missing-info" aria-labelledby="@HeadingId" data-testid="missing-info" data-answered="@(_answered ? "true" : "false")" data-closed="@(Locked ? "true" : "false")">
+    <h3 id="@HeadingId" class="question">@(Request.Heading ?? DefaultHeading)</h3>
+
+    @foreach (var question in Request.Questions)
+    {
+        var q = question;
+        var qid = $"{_uid}-{q.Field}";
+        <div class="missing-info-question" data-testid="missing-info-question" data-field="@q.Field">
+            @switch (q.Control)
+            {
+                case MissingInformationControl.Radio:
+                    <fieldset disabled="@Locked">
+                        <legend>@q.Question</legend>
+                        <div class="choice-list segmented" data-testid="segmented-options">
+                            @foreach (var option in q.Options)
+                            {
+                                var value = option.Value;
+                                <label class="choice">
+                                    <input type="radio" name="@qid" value="@value" checked="@(Answer(q.Field) == value)" @onchange="() => Set(q.Field, value)" />
+                                    <span>@option.Label</span>
+                                </label>
+                            }
+                        </div>
+                    </fieldset>
+                    break;
+                case MissingInformationControl.Select:
+                    <label for="@qid">@q.Question</label>
+                    <select id="@qid" disabled="@Locked" @onchange="e => Set(q.Field, e.Value?.ToString())">
+                        <option value="" selected="@string.IsNullOrEmpty(Answer(q.Field))">Select an option</option>
+                        @foreach (var option in q.Options)
+                        {
+                            <option value="@option.Value" selected="@(Answer(q.Field) == option.Value)">@option.Label</option>
+                        }
+                    </select>
+                    break;
+                case MissingInformationControl.LongText:
+                    <label for="@qid">@q.Question</label>
+                    <textarea id="@qid" rows="3" disabled="@Locked" value="@Answer(q.Field)" @oninput="e => Set(q.Field, e.Value?.ToString())"></textarea>
+                    break;
+                default:
+                    <label for="@qid">@q.Question</label>
+                    <input id="@qid" type="text" autocomplete="off" disabled="@Locked" value="@Answer(q.Field)" @oninput="e => Set(q.Field, e.Value?.ToString())" />
+                    break;
+            }
+        </div>
+    }
+
+    @if (_answered)
+    {
+        <p class="hint" data-testid="missing-info-summary" aria-live="polite">@Summary</p>
+    }
+    else if (Closed)
+    {
+        <p class="hint" data-testid="missing-info-skipped">Not answered</p>
+    }
+    else
+    {
+        <button type="button" class="btn btn-primary" data-testid="missing-info-continue" disabled="@(!AllAnswered)" @onclick="ContinueAsync">Continue</button>
+    }
+</section>
+
+@code {
+    public const string DefaultHeading = "A couple of details before I prepare the request";
+
+    private readonly string _uid = $"mi-{Guid.NewGuid():N}";
+    private readonly Dictionary<string, string> _answers = [];
+    private bool _answered;
+
+    private string HeadingId => $"{_uid}-heading";
+
+    [Parameter, EditorRequired] public MissingInformationPrompt Request { get; set; } = default!;
+
+    /// <summary>Raised once with every (field, value) answer and a plain-text summary; the card then locks.</summary>
+    [Parameter] public EventCallback<MissingInformationAnswers> OnContinue { get; set; }
+
+    /// <summary>True when the question is already resolved (answered or skipped), for example when the transcript re-renders.</summary>
+    [Parameter] public bool Closed { get; set; }
+
+    private bool Locked => _answered || Closed;
+
+    /// <summary>Told while this card waits for answers, so the panel can show "Your input needed".</summary>
+    [CascadingParameter] public DraftApprovalTracker? Tracker { get; set; }
+
+    protected override void OnInitialized()
+    {
+        if (!Closed)
+        {
+            Tracker?.OpenQuestion(_uid);
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (Closed)
+        {
+            Tracker?.CloseQuestion(_uid);
+        }
+    }
+
+    public void Dispose() => Tracker?.CloseQuestion(_uid);
+
+    private bool AllAnswered => Request.Questions.All(q => !string.IsNullOrWhiteSpace(Answer(q.Field)));
+
+    private string Summary => BuildSummary();
+
+    private string? Answer(string field) => _answers.GetValueOrDefault(field);
+
+    private void Set(string field, string? value)
+    {
+        if (!_answered)
+        {
+            _answers[field] = value ?? string.Empty;
+        }
+    }
+
+    private async Task ContinueAsync()
+    {
+        if (Locked || !AllAnswered)
+        {
+            return;
+        }
+
+        _answered = true;
+        Tracker?.CloseQuestion(_uid);
+        var answers = Request.Questions.Select(q => new MissingInformationAnswer(q.Field, Answer(q.Field)!.Trim())).ToList();
+        await OnContinue.InvokeAsync(new MissingInformationAnswers(answers, BuildSummary()));
+    }
+
+    private string BuildSummary() => string.Join(" · ", Request.Questions.Select(q =>
+    {
+        var value = Answer(q.Field) ?? string.Empty;
+        var label = q.Options.FirstOrDefault(o => o.Value == value)?.Label ?? value;
+        return $"{FieldLabel(q.Field)}: {label}";
+    }));
+
+    private static string FieldLabel(string field) => field switch
+    {
+        "severity" => "Impact",
+        "affectedScope" => "Affected",
+        "affectedService" => "Service",
+        "category" => "Category",
+        "criticalJustification" => "Justification",
+        _ => char.ToUpperInvariant(field[0]) + field[1..],
+    };
+}

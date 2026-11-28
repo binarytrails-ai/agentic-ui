@@ -1,0 +1,15 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup>  <UserSecretsId>c1d3da1c-79f2-43b2-a1ac-3c9594a537d1</UserSecretsId>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.AI" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.Web" ExcludeAssets="all" NoWarn="NU1510;NU1605" />
+    <PackageReference Include="AGUI.Client" />
+    <PackageReference Include="AGUI.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.AI" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgenticUiDemo.Contracts\AgenticUiDemo.Contracts.csproj" />
+    <ProjectReference Include="..\AgenticUiDemo.ServiceDefaults\AgenticUiDemo.ServiceDefaults.csproj" />
+  </ItemGroup>
+</Project>

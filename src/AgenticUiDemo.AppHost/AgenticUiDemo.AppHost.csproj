@@ -1,0 +1,14 @@
+<Project Sdk="Aspire.AppHost.Sdk/13.6.5">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsAspireHost>true</IsAspireHost>
+    <AspireUseCliBundle>true</AspireUseCliBundle>
+    <UserSecretsId>agentic-ui-demo-apphost</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AgenticUiDemo.Web\AgenticUiDemo.Web.csproj" />
+    <ProjectReference Include="..\AgenticUiDemo.AgentServer\AgenticUiDemo.AgentServer.csproj" />
+    <ProjectReference Include="..\AgenticUiDemo.SupportDeskService\AgenticUiDemo.SupportDeskService.csproj" />
+  </ItemGroup>
+</Project>

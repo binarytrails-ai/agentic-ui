@@ -1,0 +1,22 @@
+@using AgenticUiDemo.Web.State
+
+<div class="@($"notification notification-{Notification.Variant.ToString().ToLowerInvariant()}")" role="@(IsUrgent ? "alert" : "status")" aria-live="@(IsUrgent ? "assertive" : "polite")" data-testid="notification">
+    <p><strong>@Label:</strong> @Notification.Message</p>
+    <button type="button" class="btn btn-secondary" @onclick="OnDismiss" aria-label="Dismiss notification">Dismiss</button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SupportNotification Notification { get; set; } = default!;
+
+    [Parameter] public EventCallback OnDismiss { get; set; }
+
+    private bool IsUrgent => Notification.Variant is NotificationVariant.Error or NotificationVariant.Warning;
+
+    private string Label => Notification.Variant switch
+    {
+        NotificationVariant.Warning => "Warning",
+        NotificationVariant.Success => "Success",
+        NotificationVariant.Error => "Error",
+        _ => "Information",
+    };
+}

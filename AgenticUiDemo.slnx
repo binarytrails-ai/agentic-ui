@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AgenticUiDemo.AppHost/AgenticUiDemo.AppHost.csproj" />
+    <Project Path="src/AgenticUiDemo.ServiceDefaults/AgenticUiDemo.ServiceDefaults.csproj" />
+    <Project Path="src/AgenticUiDemo.Contracts/AgenticUiDemo.Contracts.csproj" />
+    <Project Path="src/AgenticUiDemo.Web/AgenticUiDemo.Web.csproj" />
+    <Project Path="src/AgenticUiDemo.AgentServer/AgenticUiDemo.AgentServer.csproj" />
+    <Project Path="src/AgenticUiDemo.SupportDeskService/AgenticUiDemo.SupportDeskService.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AgenticUiDemo.UnitTests/AgenticUiDemo.UnitTests.csproj" />
+    <Project Path="tests/AgenticUiDemo.IntegrationTests/AgenticUiDemo.IntegrationTests.csproj" />
+    <Project Path="tests/AgenticUiDemo.ComponentTests/AgenticUiDemo.ComponentTests.csproj" />
+  </Folder>
+</Solution>

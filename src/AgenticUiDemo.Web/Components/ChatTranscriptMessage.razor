@@ -1,0 +1,19 @@
+@using Microsoft.AspNetCore.Components.AI
+@using Microsoft.Extensions.AI
+
+@* A blank assistant turn (e.g. after submission, where the card is the response) renders nothing. *@
+@if (!string.IsNullOrWhiteSpace(Block.RawText))
+{
+    <div class="chat-msg @(IsUser ? "chat-msg-user" : "chat-msg-assistant")" data-testid="@(IsUser ? "chat-message-user" : "chat-message-assistant")" role="group" aria-label="@AuthorLabel">
+        <span class="chat-msg-author">@AuthorLabel</span>
+        <span class="chat-msg-text">@Block.RawText</span>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public RichContentBlock Block { get; set; } = default!;
+
+    private bool IsUser => Block.Role == ChatRole.User;
+
+    private string AuthorLabel => IsUser ? "YOU" : "SERVICE DESK AI";
+}

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\AgenticUiDemo.Contracts\AgenticUiDemo.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\AgenticUiDemo.SupportDeskService\AgenticUiDemo.SupportDeskService.csproj" />
+    <ProjectReference Include="..\..\src\AgenticUiDemo.AgentServer\AgenticUiDemo.AgentServer.csproj" />
+  </ItemGroup>
+</Project>
+
